@@ -5,6 +5,42 @@
 	"version": "0.2.0",
 	"configurations": [
 		{
+			"type": "puae",
+			"request": "launch",
+			"name": "PUAE: A600HD ECS 1M, 512k Slow",
+			"program": "${workspaceFolder}/uae/dh0/NoCpuTester",
+			"hardDrivePath": "${workspaceFolder}/uae/dh0",
+			"fastLoad": false,
+			"stopOnEntry": true,
+			"kickstartRom": "${workspaceFolder}/kickstarts/Kickstart v2.05 rev 37.300 (1991)(Commodore)(A600HD).rom",
+			"emulatorOptions": {
+				"cpu_model": 68000,
+				"chipmem_size": 1,
+				"bogomem_size": 2,
+				"chipset": "ecs",
+				"chipset_compatible": "A600"
+			},
+			"preLaunchTask": "amigaassembly: build"
+		},
+		{
+			"type": "puae",
+			"request": "launch",
+			"name": "PUAE: A1200 AGA 2M, 2M Fast",
+			"program": "${workspaceFolder}/uae/dh0/NoCpuTester",
+			"hardDrivePath": "${workspaceFolder}/uae/dh0",
+			"fastLoad": false,
+			"stopOnEntry": false,
+			"kickstartRom": "${workspaceFolder}/kickstarts/Kickstart v3.1 rev 40.68 (1993)(Commodore)(A1200).rom",
+			"emulatorOptions": {
+				"cpu_model": 68020,
+				"chipmem_size": 4,
+				"fastmem_size": 4,
+				"chipset": "aga",
+				"chipset_compatible": "A1200"
+			},
+			"preLaunchTask": "amigaassembly: build"
+		},
+		{
 			"type": "amiga-assembly",
 			"request": "launch",
 			"name": "FS-UAE A500+ Launch",

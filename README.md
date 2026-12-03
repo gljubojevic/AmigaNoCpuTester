@@ -7,7 +7,9 @@ There are two options for testing:
 - Run copper list file `chip.dat`
   - Build `chip.dat` and run it
 
-Recommended [VSCode](https://code.visualstudio.com/) using extension https://github.com/prb28/vscode-amiga-assembly
+Recommended [VSCode](https://code.visualstudio.com/) using extensions
+- https://github.com/prb28/vscode-amiga-assembly
+- https://github.com/grahambates/vscode-puae-debugger
 
 ## Run copper list directly
 Place copper list source in [parts/](./parts/) folder, example copper source list [parts/CopperDefault.s](./parts/CopperDefault.s)  

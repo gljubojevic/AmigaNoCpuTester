@@ -4,3 +4,4 @@ build
 uae/dh0/NoCpuTester
 uae/dh0/*.dat
 uae/dh0/*.zx0
+kickstarts/*.rom
