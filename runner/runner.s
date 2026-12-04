@@ -31,6 +31,12 @@ INITIAL_COPPER_ADDRESS	SET	$000000
 TEXT_BUFFER_SIZE	SET	3000
 	ENDIF
 
+MEMORY_REGION_MASK	SET $FFF80000
+HALF_MEG		SET $80000
+ONE_MEG			SET $100000
+FAKEFAST_ADDRESS	SET $C00000
+FASTZERO_SIZE		SET $8000
+
 
 ; Run copper list directly
 ; a0.l	copper list address
@@ -42,6 +48,8 @@ RunCopper:
 	bsr	SysLibsOpen
 	lea	$dff000,a3
 	bsr	CloseSystem
+	; Do Not Disturb
+	move.w	#$4000,intena(a3)
 	; Run the core in supervisor mode
 .restart:
 	lea	SupervisorCoreCopperOnly(pc),a5
@@ -73,30 +81,40 @@ RunFile:
 	bsr	SysLibsOpen
 	bsr	PrintDemoText
 
+	lea	$dff000,a3
 	bsr	AllocFileMem
-	move.l	ReturnCode(pc),d0
-	bne.s	.exit
+	move.l	ReturnCode(pc),d0	; Check if memory allocation succeeded
+	bne.s	.exit			; Exit if memory allocation failed
 
 	; Load memory image
 	bsr	LoadChipDataFile
 	move.l	ReturnCode(pc),d0
 	bne.s	.exit
 
-	lea	$dff000,a3
 	bsr	CloseSystem
 
-	; If only chip, copy and run bootstrap code
+	; If only chip or fakechip, copy and run bootstrap code
 	move.l	OnlyChip(pc),d1
-	bne.s	OnlyChipMain
+	or.l	FakeChip(pc),d1
+	bne.s	NoExit
 
 .restart:
 	; Run the core in supervisor mode
 	lea	SupervisorCore(pc),a5
 	CALLEXEC	Supervisor
+
 	; Reload and restart on RMB
 	move.l	RestartFlag(pc),d0
 	beq.s	.noRestart
+
+	; Enable disk DMA in case reload is from floppy
+	move.w	#$8010,dmacon(a3)
+
 	bsr	LoadChipDataFile
+
+	; Disable disk DMA after loading
+	move.w	#$0010,dmacon(a3)
+
 	move.l	ReturnCode(pc),d0
 	beq.s	.restart
 
@@ -111,16 +129,22 @@ RunFile:
 	rts
 
 
-OnlyChipMain:
+NoExit:
 	; Do Not Disturb
 	move.w	#$4000,intena(a3)
+
 	; Copy bootstrap code
 	lea	Bootstrap_End(pc),a0
 	move.l	ChipMemorySize(pc),a1
+	move.l	FakeChip(pc),d1
+	beq.b	.notfakechip
+	move.l	#FAKEFAST_ADDRESS+HALF_MEG,a1
+.notfakechip:
 	lea	BootstrapSupervisorCore-Bootstrap_End(a1),a5
 	moveq	#BOOTSTRAP_SIZE/4-1,d1
 .copy:	move.l	-(a0),-(a1)
 	dbf	d1,.copy
+
 	; Run bootstrap code
 	move.l	$4.w,a6
 	cmp.w	#37,LIB_VERSION(a6)
@@ -135,43 +159,53 @@ AllocFileMem:
 	; Get chip memory size
 	move.l	$4.w,a6
 	move.l	MaxLocMem(a6),ChipMemorySize
+
 	; Detect only-chip memory available
 	moveq	#0,d0
 	cmp.l	#RunFile,ChipMemorySize
 	sgt.b	d0
 	neg.b	d0
 	move.l	d0,OnlyChip
-	; Allocate largest available chip memory chunk
-	CALLEXEC	Forbid
-	lea	MemList(a6),a0
-	moveq	#0,d0
-.findChip:
-	move.l	(a0),a0
-	btst.b	#MEMB_CHIP,MH_ATTRIBUTES+1(a0)
-	beq.s	.findChip
-	lea	MH_FIRST(a0),a0
-.findLargest:
-	move.l	(a0),a0
-	cmp.l	MC_BYTES(a0),d0
-	bgt.s	.notLargest
-	move.l	a0,a1
-	move.l	MC_BYTES(a0),d0
-.notLargest:
-	tst.l	(a0)
-	bne.s	.findLargest
 
-	move.l	OnlyChip(pc),d1
-	beq.s	.full
-	sub.l	#BOOTSTRAP_SIZE,d0
-.full:	move.l	d0,ChipBufferSize
-	CALLEXEC	AllocAbs
+	; Detect A500 fake-chip config
+	moveq	#0,d0
+	; Half a meg of official chip memory
+	cmp.l	#HALF_MEG,ChipMemorySize
+	bne.b	.not_fake_chip
+	; Extra memory at C0
+	move.l	#RunFile,d1
+	and.l	#MEMORY_REGION_MASK,d1
+	cmp.l	#FAKEFAST_ADDRESS,d1
+	bne.b	.not_fake_chip
+	; ECS Agnus
+	btst.b	#13-8,vposr(a3)
+	beq.b	.not_fake_chip
+	move.l	#ONE_MEG,ChipMemorySize
+	moveq	#1,d0
+.not_fake_chip:
+	move.l	d0,FakeChip
+
+	; Allocate largest available chip memory chunk
+	move.l	#CHIP_MEMORY_ADDRESS,a2
+	bsr	AllocateLargest
 	move.l	d0,ChipBuffer
-	CALLEXEC	Permit
+	move.l	d2,ChipBufferSize
 
 	; Check that chip buffer is at least as big as low memory
 	move.l	ChipBufferSize(pc),d0
 	cmp.l	ChipBuffer(pc),d0
 	blt.s	.errExit
+
+	; Allocate largest available fakefast memory chunk
+	move.l	FakeChip(pc),d1
+	beq.b	.skip_fake_chip
+	move.l	#FAKEFAST_ADDRESS,a2
+	bsr	AllocateLargest
+	move.l	d0,ExtraBuffer
+	move.l	d2,ExtraBufferSize
+	bra.b	.skip
+.skip_fake_chip:
+
 	; Allocate extra buffer for saving used chip memory
 	move.l	OnlyChip(pc),d1
 	bne.s	.skip
@@ -185,6 +219,36 @@ AllocFileMem:
 .skip:	rts
 .errExit:
 	move.l	#-1,ReturnCode
+	rts
+
+
+AllocateLargest:
+	; A2 = Memory region address
+	CALLEXEC	Forbid
+	lea	MemList(a6),a0
+	moveq	#0,d0
+.findregion:
+	move.l	(a0),a0
+	move.l	MH_LOWER(a0),d1
+	and.l	#MEMORY_REGION_MASK,d1
+	cmp.l	a2,d1
+	bne.b	.findregion
+	lea	MH_FIRST(a0),a0
+.findLargest:
+	move.l	(a0),a0
+	cmp.l	MC_BYTES(a0),d0
+	bgt.s	.notLargest
+	move.l	a0,a1
+	move.l	MC_BYTES(a0),d0
+.notLargest:
+	tst.l	(a0)
+	bne.s	.findLargest
+	move.l	OnlyChip(pc),d1
+	beq.s	.full
+	sub.l	#BOOTSTRAP_SIZE,d0
+.full:	move.l	d0,d2
+	CALLEXEC	AllocAbs
+	CALLEXEC	Permit
 	rts
 
 
@@ -238,13 +302,13 @@ PrintDemoText:
 	; Get output
 	CALLDOS	Output
 	move.l	d0,d5
-	beq.s	.no_txt
+	beq.s	.no_text
 	; Open file
 	move.l	#DemoTextFileName,d1
 	move.l	#MODE_OLDFILE,d2
 	CALLDOS	Open
 	move.l	d0,d4
-	beq.s	.no_txt
+	beq.s	.no_text
 	; Allocate buffer on stack
 	lea	-TEXT_BUFFER_SIZE(sp),sp
 	; Read text
@@ -265,7 +329,7 @@ PrintDemoText:
 	; Close file
 	move.l	d4,d1
 	CALLDOS	Close
-.no_txt:
+.no_text:
 	rts
 
 DemoTextFileName:
@@ -279,27 +343,32 @@ LoadChipDataFile:
 	move.l	DataFileName(pc),d1
 	move.l	#MODE_OLDFILE,d2
 	CALLDOS	Open
-	move.l	d0,d4
-	bne.b	.openOk
+	move.l	d0,d4	; file handle to d4
+	bne.s	.openOk
+
 	; Try compressed
 	moveq	#1,d5
 	move.l	DataFileNameCompressed(pc),d1
 	move.l	#MODE_OLDFILE,d2
 	CALLDOS	Open
-	move.l	d0,d4
+	move.l	d0,d4	; file handle to d4
 	bne.b	.openOk
+
 	; Open failed - set return code
 	CALLDOS	IoErr
 	move.l	d0,ReturnCode
 	rts
+
 .openOk:
 	move.l	d5,Compressed
+
 	; Read low memory contents
 	move.l	d4,d1
 	move.l	ChipBufferSize(pc),d2
 	move.l	ChipBuffer(pc),d3
 	CALLDOS	Read
 	move.l	d0,ChipDataSize
+
 	; Read mid memory contents
 	move.l	d4,d1
 	move.l	ChipBuffer(pc),d2
@@ -307,19 +376,28 @@ LoadChipDataFile:
 	sub.l	ChipBuffer(pc),d3
 	CALLDOS	Read
 	add.l	d0,ChipDataSize
+
 	; Stop here if only chip
 	move.l	OnlyChip(pc),d1
-	beq.b	.extra
-	cmp.l	d3,d0
-	blt.b	.close
-	move.l	#ERROR_NO_FREE_STORE,ReturnCode
-	bra.b	.close
+	beq.b	.check
+
 	; Read high memory contents
 .extra:	move.l	d4,d1
 	move.l	ExtraBuffer(pc),d2
 	move.l	ExtraBufferSize(pc),d3
 	CALLDOS	Read
 	add.l	d0,ChipDataSize
+
+	; Check that the entire file was read
+.check:	move.l	d4,d1
+	move.l	#ReturnCode,d2
+	moveq.l	#1,d3
+	CALLDOS	Read
+	tst.l	d0
+	beq.s	.close
+	move.l	#ERROR_NO_FREE_STORE,ReturnCode
+	bra.s	.close
+
 	; Close file
 .close:	move.l	d4,d1
 	CALLDOS	Close
@@ -465,6 +543,14 @@ StopDemo:
 
 
 SwapChipMemoryIn:
+	; With tools like MuMove4K/MuFastZero, up to 32 kilobytes
+	; starting at address 0 may be mapped to fast memory.
+	; Copy the CPU memory to chip memory to be sure.
+	move.l	ChipMemoryStart(pc),a0
+	move.l	a0,a1
+	move.l	#FASTZERO_SIZE,d1
+	bsr	CopyFromCPUToBlitter
+
 	move.l	ChipBufferSize(pc),a0
 	move.l	ChipMemoryStart(pc),a1
 	move.l	ChipBuffer(pc),d1
@@ -475,9 +561,19 @@ SwapChipMemoryIn:
 	move.l	ExtraBufferSize(pc),d1
 	bsr	SwapMemory
 
-	move.l	ChipMemorySize(pc),a0
+	; Decompress if compressed
+	move.l	Compressed(pc),d0
+	beq.b	.notcompressed
+	move.l	ChipMemorySize(pc),a1
 	bsr	Decompress
 
+	; Copy the CPU memory to chip memory again after decompression.
+	move.l	ChipMemoryStart(pc),a0
+	move.l	a0,a1
+	move.l	#FASTZERO_SIZE,d1
+	bsr	CopyFromCPUToBlitter
+
+.notcompressed:
 	move.l	ChipDataSize(pc),a1
 	move.l	ChipMemorySize(pc),d1
 	sub.l	a1,d1
@@ -524,6 +620,24 @@ SwapMemory:
 	rts
 
 
+CopyFromCPUToBlitter:
+	; A0 = Source
+	; A1 = Dest
+	; D1 = Size
+	bsr	WaitBlit
+	move.l	#$01f00000,bltcon0(a3)
+	move.l	a1,bltdpt(a3)
+	move.w	#0,bltdmod(a3)
+	move.w	#$ffff,bltadat(a3)
+	bra.b	.in
+.loop:	move.l	(a0)+,bltafwm(a3)
+	move.w	#(1<<6)+2,bltsize(a3)
+	bsr	WaitBlit
+.in:	subq.l	#4,d1
+	bge.b	.loop
+	rts
+
+
 WaitForExitSignal:
 	moveq	#0,d0
 	; Exit on LMB
@@ -560,26 +674,45 @@ BootstrapSupervisorCore:
 	move.l	#CHIP_MEMORY_ADDRESS,a1
 	move.l	ChipBuffer(pc),d1
 	bsr.s	BlitCopy
+
+	; Copy high memory data
+	move.l	FakeChip(pc),d1
+	beq.b	.notfakechip
+	move.l	ExtraBuffer(pc),a0
+	add.l	#HALF_MEG-FAKEFAST_ADDRESS,a0
+	move.l	ChipBufferSize(pc),a1
+	move.l	ExtraBufferSize(pc),d1
+	bsr	BlitCopy
+.notfakechip:
 	; Decompress if compressed
-	move.l	ChipMemorySize(pc),a0
-	lea	-BOOTSTRAP_SIZE(a0),a0
+	move.l	Compressed(pc),d0
+	beq.b	.notcompressed
+	move.l	ChipMemorySize(pc),a1
+	lea	-BOOTSTRAP_SIZE(a1),a1
 	bsr	Decompress
+.notcompressed:
 	; Clear until bootstrap code
 	move.l	ChipDataSize(pc),a1
 	move.l	ChipMemorySize(pc),d1
 	sub.l	#BOOTSTRAP_SIZE,d1
 	sub.l	a1,d1
 	bsr.s	BlitClear
+
 	; Set dummy copper start address and wait for copper to latch it
-	lea	DummyCopper(pc),a0
+	move.l	ChipMemorySize(pc),a0
+	add.l	#DummyCopper-Bootstrap_End,a0
 	move.l	a0,cop1lc(a3)
 	bsr	WaitVbl
+
 	; Enable DMAs.
 	move.w	#$87c0,dmacon(a3)
+
 	; Set copper danger flag
 	move.w	#$0002,copcon(a3)
+
 	; Clear bootstrap code
 	move.w	#(BOOTSTRAP_SIZE<<(6-3))+4,bltsize(a3)
+
 	; Set initial copper start address
 	move.l	Copper_Start_Bootstrap(pc),cop1lc(a3)
 	; Stop
@@ -662,22 +795,35 @@ WaitBlit:
 
 
 Decompress:
-	; A0 = End of space
-	move.l	Compressed(pc),d0
-	beq.s	.not
-	; move compressed to end of chip ram
-	move.l	ChipDataSize(pc),d0
-	addq.l	#3,d0
-	and.w	#-4,d0
-	move.l	d0,a1
-.move:	move.l	-(a1),-(a0)
-	move.l	a1,d0
-	bne.s	.move
-	; decompress
-	bsr	zx0_decompress
+	; A1 = End of space
+
+	; Size of blit for moving compressed data
+	move.l	ChipDataSize(pc),d1
+	addq.l	#1,d1
+	and.w	#-2,d1
+
+	; Blit the data in descending mode
+	move.l	d1,a0
+	subq.l	#2,a0
+	subq.l	#2,a1
+	neg.l	d1
+	bsr	BlitCopy
+
+	; Decompress to the start of chip memory
+	lea	2(a1,d1.l),a0
+	lea	CHIP_MEMORY_ADDRESS,a1
+	move.l	FakeChip(pc),d1
+	beq.b	.plain
+	lea	HALF_MEG,a4
+	lea	FAKEFAST_ADDRESS,a5
+	bsr	zx0_decompress_split
+	bra.b	.done
+.plain:	bsr	zx0_decompress
+.done:
+	; End of decompressed data is the new chip data size
 	lea	ChipDataSize(pc),a0
 	move.l	a1,(a0)
-.not:	rts
+	rts
 
 	include	"runner/unzx0_68000.s"
 
@@ -692,6 +838,12 @@ ChipBuffer:
 ChipBufferSize:
 	dc.l	0
 ChipDataSize:
+	dc.l	0
+ExtraBuffer:
+	dc.l	0
+ExtraBufferSize:
+	dc.l	0
+FakeChip:
 	dc.l	0
 Compressed:
 	dc.l	0
@@ -709,10 +861,6 @@ ReturnCode:
 RestartFlag:
 	dc.l	0
 OnlyChip:
-	dc.l	0
-ExtraBuffer:
-	dc.l	0
-ExtraBufferSize:
 	dc.l	0
 
 	ENDC  !NO_CPU_RUNNER_S
