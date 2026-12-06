@@ -55,7 +55,8 @@
 				"--chip_memory=512",
 				"--slow_memory=512",
 				"--joystick_port_1=none",
-				"--video_sync=off"
+				"--video_sync=off",
+				"--floppy_drive_volume=0"
 			],
 			"preLaunchTask": "amigaassembly: build"
 		},
@@ -74,7 +75,8 @@
 				"--chip_memory=512",
 				"--slow_memory=512",
 				"--joystick_port_1=none",
-				"--video_sync=off"
+				"--video_sync=off",
+				"--floppy_drive_volume=0"
 			],
 			"preLaunchTask": "amigaassembly: build"
 		},
@@ -93,7 +95,8 @@
 				"--chip_memory=2048",
 				"--fast_memory=2048",
 				"--joystick_port_1=none",
-				"--video_sync=off"
+				"--video_sync=off",
+				"--floppy_drive_volume=0"
 			],
 			"preLaunchTask": "amigaassembly: build"
 		},
@@ -112,7 +115,8 @@
 				"--chip_memory=2048",
 				"--fast_memory=2048",
 				"--joystick_port_1=none",
-				"--video_sync=off"
+				"--video_sync=off",
+				"--floppy_drive_volume=0"
 			],
 			"preLaunchTask": "amigaassembly: build"
 		},
