@@ -396,7 +396,6 @@ LoadChipDataFile:
 	tst.l	d0
 	beq.s	.close
 	move.l	#ERROR_NO_FREE_STORE,ReturnCode
-	bra.s	.close
 
 	; Close file
 .close:	move.l	d4,d1
