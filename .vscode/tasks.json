@@ -55,7 +55,8 @@
 				"enabled": true,
 				"command": "${config:amiga-assembly.binDir}/vlink",
 				// source to build chip.dat
-				"includes": "parts/BlankVector.s",
+				//"includes": "parts/BlankVector.s",
+				"includes": "parts/CopperRepeatTest.s",
 				"excludes": "",
 				"createStartupSequence": false,
 				"createExeFileParentDir": false,

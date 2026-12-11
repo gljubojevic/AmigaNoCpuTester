@@ -15,6 +15,7 @@
 
 
 BV_Copper:
+	dc.w	$0096,$81C0 ; DMA Enable Bitplane, Copper, Blitter
 	; Blit frame fragments into current copper ----------------------------
 	dc.w	$0001,$0000				;Blitter wait
 	dc.w	$0040,$09f0,$0042,$0000			;BLTCON0,BLTCON1
